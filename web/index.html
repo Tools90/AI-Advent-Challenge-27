@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Day 27 — Local AI Assistant</title>
+  <style>
+    :root {
+      --ink: #17212b; --muted: #687789; --blue: #2563eb; --blue-soft: #eaf1ff;
+      --green: #17795e; --green-soft: #e9f7f1; --red: #b42318; --red-soft: #fff0ee;
+      --amber: #9a6700; --amber-soft: #fff7df; --line: #dce3eb;
+      --paper: #f4f7fb; --card: #fff; --mono: "Cascadia Code", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 13px/1.45 "Segoe UI", system-ui, sans-serif; }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; }
+    .topbar {
+      position: sticky; top: 0; z-index: 10; display: flex; align-items: center;
+      gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line);
+      background: rgba(255,255,255,.94); backdrop-filter: blur(8px);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 250px; }
+    .logo {
+      width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px;
+      color: #fff; font-weight: 800; background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    }
+    .brand b { display: block; font-size: 14px; }
+    .brand span { display: block; color: var(--muted); font-size: 11px; }
+    .badges { display: flex; gap: 7px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+    .badge {
+      padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px;
+      background: #fff; color: var(--muted); font: 10px var(--mono);
+    }
+    .badge.ok { color: var(--green); border-color: #b8e1d3; background: var(--green-soft); }
+    .badge.bad { color: var(--red); border-color: #efc5c0; background: var(--red-soft); }
+    .badge.warn { color: var(--amber); border-color: #ecd89d; background: var(--amber-soft); }
+    .model-select {
+      height: 31px; max-width: 230px; padding: 0 9px; border: 1px solid var(--line);
+      border-radius: 8px; background: #fff; color: var(--ink); font: 11px var(--mono);
+    }
+    .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 14px; padding: 14px; max-width: 1500px; margin: 0 auto; }
+    .sidebar { display: grid; gap: 10px; align-content: start; }
+    .block, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(23,33,43,.035); }
+    .block { padding: 13px; }
+    .block h3 { margin: 0 0 9px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    .kv { display: grid; gap: 5px; }
+    .kv div { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; }
+    .kv span { color: var(--muted); }
+    .kv b { text-align: right; font: 10.5px var(--mono); font-weight: 600; }
+    .main { min-width: 0; }
+    .panel { padding: 16px; min-height: 72vh; display: flex; flex-direction: column; }
+    .panel-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+    .panel-head h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+    .panel-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .spacer { flex: 1; }
+    .btn {
+      border: 1px solid var(--ink); background: var(--ink); color: #fff;
+      padding: 8px 12px; border-radius: 8px; font-size: 12px;
+    }
+    .btn:hover { filter: brightness(1.08); }
+    .btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
+    .btn.blue { background: var(--blue); border-color: var(--blue); }
+    .btn.danger { background: #fff; color: var(--red); border-color: #efc5c0; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.full { width: 100%; }
+    .settings { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; padding: 10px; margin-bottom: 10px; background: #f8fafd; border: 1px solid var(--line); border-radius: 9px; }
+    .field { display: grid; gap: 3px; }
+    .field label { color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
+    .field input, .field select { height: 30px; min-width: 84px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+    .field input[type=number] { width: 88px; }
+    .chat-log { flex: 1; min-height: 380px; max-height: 57vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 3px 2px 12px; }
+    .chat-empty { margin: auto; padding: 40px 20px; text-align: center; color: var(--muted); max-width: 480px; }
+    .chat-empty b { display: block; margin-bottom: 6px; color: var(--ink); font-size: 16px; }
+    .msg { max-width: 88%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+    .msg.user { align-self: flex-end; color: #fff; background: var(--blue); border-color: var(--blue); white-space: pre-wrap; }
+    .msg.assistant { align-self: flex-start; background: #fff; }
+    .msg .role { margin-bottom: 4px; color: var(--muted); font: 9px var(--mono); text-transform: uppercase; }
+    .msg.user .role { color: rgba(255,255,255,.7); }
+    .msg .content { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msg.error { border-color: #efc5c0; background: var(--red-soft); color: var(--red); }
+    .msg.cancelled { border-color: #ecd89d; background: var(--amber-soft); }
+    .typing { color: var(--muted); font: 10px var(--mono); }
+    .trace { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+    .trace summary { cursor: pointer; color: var(--blue); font-size: 10.5px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 5px; margin-top: 7px; }
+    .metric { padding: 6px 7px; border: 1px solid var(--line); border-radius: 6px; background: #f7f9fc; }
+    .metric span { display: block; color: var(--muted); font-size: 9px; }
+    .metric b { font: 11px var(--mono); }
+    .composer { display: flex; gap: 8px; align-items: flex-end; }
+    .composer textarea { flex: 1; min-height: 52px; max-height: 160px; resize: vertical; padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+    .composer-actions { display: grid; gap: 6px; }
+    .statusline { min-height: 18px; margin-top: 8px; color: var(--muted); font: 10px var(--mono); }
+    .statusline.error { color: var(--red); }
+    .index-meta { color: var(--muted); font-size: 11px; }
+    .spinner {
+      display: inline-block; width: 10px; height: 10px; margin-right: 5px;
+      border: 2px solid #cfe0ff; border-top-color: var(--blue); border-radius: 50%;
+      animation: spin .8s linear infinite; vertical-align: -1px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .msg { max-width: 96%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">27</div>
+      <div><b>Local AI Assistant</b><span>Ollama · local only · Day 27</span></div>
+    </div>
+    <div class="badges">
+      <select class="model-select" id="modelSelect" title="Локальная модель"></select>
+      <span class="badge" id="ollamaBadge">Ollama: …</span>
+      <span class="badge" id="modelBadge">модель: …</span>
+      <span class="badge" id="stateBadge">idle</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="block">
+        <h3>Локальная LLM</h3>
+        <div class="kv">
+          <div><span>Ollama</span><b id="sideOllama">—</b></div>
+          <div><span>Версия</span><b id="sideVersion">—</b></div>
+          <div><span>Моделей</span><b id="sideModels">—</b></div>
+        </div>
+      </div>
+      <div class="block">
+        <h3>Сессия</h3>
+        <div class="kv">
+          <div><span>Сообщений</span><b id="sideMessages">0</b></div>
+          <div><span>Состояние</span><b id="sideState">idle</b></div>
+        </div>
+      </div>
+      <div class="block">
+        <h3>Управление</h3>
+        <button class="btn danger full" id="clearBtn" type="button">Очистить</button>
+        <div class="index-meta" style="margin-top:7px">Остановит текущий ответ, если он ещё генерируется; затем очистит чат и выгрузит модель.</div>
+      </div>
+      <div class="block">
+        <h3>Как это работает</h3>
+        <div class="index-meta">Запрос идёт в Ollama на этом компьютере. Облачные API не используются.</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Чат с локальной моделью</h2>
+            <p>Загрузка модели, потоковый ответ, Stop и обработка отказов.</p>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn ghost" id="stopBtn" type="button" disabled>Стоп</button>
+        </div>
+
+        <div class="settings">
+          <div class="field"><label>num_ctx</label><select id="ctxSelect">
+            <option>2048</option><option selected>4096</option><option>8192</option><option>16384</option><option>32768</option>
+          </select></div>
+          <div class="field"><label>temperature</label><input id="tempInput" type="number" min="0" max="2" step="0.1" value="0.7"></div>
+          <div class="field"><label>max tokens</label><input id="maxInput" type="number" min="16" max="4096" step="16" value="512"></div>
+        </div>
+
+        <div class="chat-log" id="chatLog">
+          <div class="chat-empty">
+            <b>Локальная модель готова к вопросам</b>
+            Сначала может быть загрузка модели в память, затем ответ появится по частям.
+          </div>
+        </div>
+
+        <form class="composer" id="chatForm">
+          <textarea id="chatInput" placeholder="Например: объясни, чем RAG отличается от обычной генерации"></textarea>
+          <div class="composer-actions">
+            <button class="btn blue" id="sendBtn" type="submit">Отправить</button>
+          </div>
+        </form>
+        <div class="statusline" id="statusLine"></div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const state = {
+      status: null,
+      messages: [],
+      busy: false,
+      controller: null,
+      sessionId: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()),
+      assistant: null,
+      timer: null,
+      startedAt: 0,
+      phase: "idle"
+    };
+    const $ = (id) => document.getElementById(id);
+    const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    const num = (value, digits = 2) => value === null || value === undefined || value === "" ? "-" : Number(value).toFixed(digits);
+    function errorText(value) {
+      if (typeof value === "string") return value;
+      if (Array.isArray(value)) {
+        return value.map((item) => {
+          if (typeof item === "string") return item;
+          if (item && typeof item === "object") {
+            const loc = Array.isArray(item.loc) ? item.loc.join(".") : "";
+            return [loc, item.msg || item.message || JSON.stringify(item)].filter(Boolean).join(": ");
+          }
+          return String(item);
+        }).join("; ");
+      }
+      if (value && typeof value === "object") {
+        return value.detail !== undefined ? errorText(value.detail) : (value.message || JSON.stringify(value));
+      }
+      return String(value ?? "Неизвестная ошибка");
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_) {}
+      if (!response.ok) throw new Error(errorText(data.detail ?? data.error ?? `HTTP ${response.status}`));
+      return data;
+    }
+
+    function currentModel() { return $("modelSelect").value || state.status?.default_model || "qwen2.5:7b"; }
+
+    function fillModels() {
+      const models = state.status?.models || [];
+      const current = $("modelSelect").value || state.status?.default_model;
+      const installed = models.map((m) => `<option value="${esc(m.name)}">${esc(m.name)} · ${num(m.size_gb, 1)} ГБ</option>`).join("")
+        || `<option>${esc(state.status?.default_model || "qwen2.5:7b")}</option>`;
+      $("modelSelect").innerHTML = installed;
+      if (current && [...$("modelSelect").options].some((o) => o.value === current)) $("modelSelect").value = current;
+      $("modelBadge").textContent = "модель: " + currentModel();
+    }
+
+    function setPhase(phase, label) {
+      state.phase = phase;
+      $("stateBadge").textContent = phase;
+      $("stateBadge").className = "badge " + (phase === "generating" ? "ok" : phase === "error" ? "bad" : phase === "loading" ? "warn" : "");
+      $("sideState").textContent = label || phase;
+    }
+
+    function renderStatus() {
+      const s = state.status;
+      if (!s) return;
+      $("ollamaBadge").textContent = s.online ? "Ollama: online" : "Ollama: offline";
+      $("ollamaBadge").className = "badge " + (s.online ? "ok" : "bad");
+      $("sideOllama").textContent = s.online ? "online" : "offline";
+      $("sideVersion").textContent = s.version || "—";
+      $("sideModels").textContent = (s.models || []).length;
+      $("modelBadge").textContent = "модель: " + currentModel();
+      $("sideMessages").textContent = state.messages.length;
+    }
+
+    async function refreshStatus() {
+      try {
+        state.status = await api("/api/status");
+        if (!$("modelSelect").options.length || $("modelSelect").options.length !== state.status.models.length) fillModels();
+        else $("modelBadge").textContent = "модель: " + currentModel();
+        renderStatus();
+      } catch (err) {
+        $("ollamaBadge").textContent = "Ollama: offline";
+        $("ollamaBadge").className = "badge bad";
+      }
+    }
+
+    function renderChat() {
+      const log = $("chatLog");
+      if (!state.messages.length) {
+        log.innerHTML = '<div class="chat-empty"><b>Локальная модель готова к вопросам</b>Сначала может быть загрузка модели в память, затем ответ появится по частям.</div>';
+        return;
+      }
+      log.innerHTML = state.messages.map((message) => {
+        if (message.role === "user") return `<div class="msg user"><div class="role">вы</div><div class="content">${esc(message.content)}</div></div>`;
+        const error = message.error ? `<div class="msg error" style="margin-top:8px"><b>Ошибка:</b> ${esc(message.error)}</div>` : "";
+        const cancelled = message.cancelled ? `<div class="msg cancelled" style="margin-top:8px">Генерация была остановлена.</div>` : "";
+        const pending = !message.content && !message.error && !message.cancelled ? `<span class="typing">${message.loading ? '<span class="spinner"></span>Загружаю модель…' : "Ожидаю ответ…"}</span>` : "";
+        return `<div class="msg assistant"><div class="role">model · ${esc(message.model || currentModel())}</div><div class="content">${esc(message.content)}${pending}</div>${renderTrace(message)}${error}${cancelled}</div>`;
+      }).join("");
+      log.scrollTop = log.scrollHeight;
+      $("sideMessages").textContent = state.messages.length;
+    }
+
+    function renderTrace(message) {
+      if (!message.metrics && !message.firstTokenS) return "";
+      const metrics = message.metrics || {};
+      const items = [
+        ["first token", message.firstTokenS, "с"],
+        ["load", metrics.load_s, "с"],
+        ["prompt", metrics.prompt_tokens, "tok"],
+        ["output", metrics.output_tokens, "tok"],
+        ["gen", metrics.eval_s, "с"],
+        ["tok/s", metrics.tok_s, ""],
+        ["total", metrics.total_s, "с"]
+      ];
+      return `<details class="trace"><summary>Метрики</summary><div class="metrics">${items.map(([label, value, suffix]) => `<div class="metric"><span>${label}</span><b>${value === null || value === undefined ? "—" : (typeof value === "number" ? num(value) : esc(value))}${suffix && value !== null && value !== undefined ? " " + suffix : ""}</b></div>`).join("")}</div></details>`;
+    }
+
+    function startTimer() {
+      clearInterval(state.timer);
+      state.startedAt = Date.now();
+      state.timer = setInterval(() => {
+        if (state.phase === "loading") $("statusLine").innerHTML = `<span class="spinner"></span>Модель загружается… ${((Date.now() - state.startedAt) / 1000).toFixed(1)} с`;
+        else if (state.phase === "generating") $("statusLine").textContent = `Генерация… ${((Date.now() - state.startedAt) / 1000).toFixed(1)} с`;
+      }, 250);
+    }
+
+    function finish() {
+      state.busy = false;
+      state.controller = null;
+      clearInterval(state.timer);
+      state.timer = null;
+      $("sendBtn").disabled = false;
+      $("stopBtn").disabled = true;
+      if (state.phase !== "error" && state.phase !== "cancelled") setPhase("idle", "idle");
+    }
+
+    function parseEvent(block) {
+      let event = "message";
+      const data = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trim());
+      }
+      let payload = {};
+      try { payload = JSON.parse(data.join("\n") || "{}"); } catch (_) {}
+      return { event, data: payload };
+    }
+
+    async function send(event) {
+      event?.preventDefault();
+      const text = $("chatInput").value.trim();
+      if (!text || state.busy) return;
+      state.busy = true;
+      $("sendBtn").disabled = true;
+      $("stopBtn").disabled = false;
+      $("chatInput").value = "";
+      state.phase = "loading";
+      setPhase("loading", "загрузка модели");
+      state.messages.push({ role: "user", content: text });
+      state.assistant = { role: "assistant", content: "", loading: true, metrics: null, firstTokenS: null, error: "", cancelled: false };
+      state.messages.push(state.assistant);
+      renderChat();
+      $("statusLine").innerHTML = `<span class="spinner"></span>Отправляю запрос…`;
+      startTimer();
+      state.controller = new AbortController();
+      const history = state.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content }));
+      const maxTokens = Math.min(4096, Math.max(16, Number($("maxInput").value) || 512));
+      const temperature = Math.min(2, Math.max(0, Number($("tempInput").value) || 0.7));
+      try {
+        const response = await fetch("/api/chat/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: state.controller.signal,
+          body: JSON.stringify({
+            session_id: state.sessionId,
+            model: currentModel(),
+            messages: history,
+            num_ctx: Number($("ctxSelect").value),
+            temperature: temperature,
+            max_tokens: maxTokens
+          })
+        });
+        if (!response.ok) {
+          let detail = `HTTP ${response.status}`;
+          try { const body = await response.json(); detail = errorText(body.detail ?? body.error ?? detail); } catch (_) {}
+          throw new Error(detail);
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop() || "";
+          for (const part of parts) {
+            if (!part.trim()) continue;
+            const { event: name, data } = parseEvent(part);
+            if (name === "state") {
+              if (data.state === "loading") {
+                state.assistant.loading = true;
+                setPhase("loading", "загрузка модели");
+              } else if (data.state === "generating") {
+                state.assistant.loading = false;
+                state.assistant.firstTokenS = data.first_token_s;
+                setPhase("generating", "генерация");
+                $("statusLine").textContent = `Генерация… ${((Date.now() - state.startedAt) / 1000).toFixed(1)} с`;
+              }
+              renderChat();
+            } else if (name === "token") {
+              state.assistant.loading = false;
+              state.assistant.content += data.text || "";
+              setPhase("generating", "генерация");
+              renderChat();
+            } else if (name === "metrics") {
+              state.assistant.metrics = data;
+              renderChat();
+            } else if (name === "done") {
+              setPhase("idle", "готово");
+              finish();
+              $("statusLine").textContent = "Готово.";
+            } else if (name === "cancelled") {
+              state.assistant.cancelled = true;
+              setPhase("cancelled", "остановлено");
+              finish();
+              $("statusLine").textContent = "Генерация остановлена.";
+              renderChat();
+            } else if (name === "error") {
+              state.assistant.error = data.message || "Неизвестная ошибка";
+              setPhase("error", "ошибка");
+              finish();
+              $("statusLine").textContent = "Ошибка: " + state.assistant.error;
+              $("statusLine").classList.add("error");
+              renderChat();
+            }
+          }
+        }
+        if (state.busy && !state.assistant.cancelled) {
+          state.assistant.error = "Соединение с моделью закрылось до завершения ответа.";
+          setPhase("error", "ошибка");
+          finish();
+          $("statusLine").textContent = "Ошибка: соединение с моделью закрылось.";
+          $("statusLine").classList.add("error");
+          renderChat();
+        }
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        state.assistant.error = err.message;
+        setPhase("error", "ошибка");
+        finish();
+        $("statusLine").textContent = "Ошибка: " + err.message;
+        $("statusLine").classList.add("error");
+        renderChat();
+      }
+    }
+
+    async function stop() {
+      if (!state.busy) return;
+      $("stopBtn").disabled = true;
+      $("statusLine").textContent = "Останавливаю генерацию…";
+      try { await api("/api/chat/stop", { method: "POST", body: JSON.stringify({ session_id: state.sessionId }) }); }
+      catch (err) { $("statusLine").textContent = "Ошибка остановки: " + err.message; }
+    }
+
+    async function clearAll() {
+      if (!confirm("Остановить текущий ответ, если он идёт, очистить чат и выгрузить модель?")) return;
+      try {
+        if (state.controller) state.controller.abort();
+        await api("/api/clear", { method: "POST", body: JSON.stringify({ model: currentModel() }) });
+        state.messages = [];
+        state.assistant = null;
+        state.busy = false;
+        state.controller = null;
+        state.phase = "idle";
+        clearInterval(state.timer);
+        state.timer = null;
+        $("sendBtn").disabled = false;
+        $("stopBtn").disabled = true;
+        $("chatInput").value = "";
+        $("statusLine").textContent = "";
+        $("statusLine").classList.remove("error");
+        setPhase("idle", "idle");
+        renderChat();
+        await refreshStatus();
+      } catch (err) {
+        $("statusLine").textContent = "Ошибка очистки: " + err.message;
+      }
+    }
+
+    async function loadHistory() {
+      try {
+        const data = await api("/api/history");
+        state.messages = Array.isArray(data.messages) ? data.messages : [];
+        renderChat();
+      } catch (err) {
+        $("statusLine").textContent = "Не удалось загрузить историю: " + err.message;
+      }
+    }
+
+    $("chatForm").addEventListener("submit", send);
+    $("chatInput").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); }
+    });
+    $("stopBtn").addEventListener("click", stop);
+    $("clearBtn").addEventListener("click", clearAll);
+    $("modelSelect").addEventListener("change", () => { $("modelBadge").textContent = "модель: " + currentModel(); });
+    window.addEventListener("beforeunload", () => {
+      if (state.busy && navigator.sendBeacon) {
+        navigator.sendBeacon("/api/chat/stop", new Blob([JSON.stringify({ session_id: state.sessionId })], { type: "application/json" }));
+      }
+    });
+
+    renderChat();
+    loadHistory();
+    refreshStatus();
+    setInterval(refreshStatus, 8000);
+  </script>
+</body>
+</html>
